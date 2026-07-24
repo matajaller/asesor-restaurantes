@@ -1,31 +1,3 @@
-{
-  "prices": {
-    "Carne de res": 180.0,
-    "Carne de pastor": 160.0,
-    "Pollo": 95.0,
-    "Tortilla de maíz": 1.5,
-    "Tortilla de harina": 2.5,
-    "Queso Oaxaca": 130.0,
-    "Aguacate": 12.0,
-    "Cebolla": 25.0,
-    "Cilantro": 8.0,
-    "Tomate": 22.0,
-    "Chile": 40.0,
-    "Limón": 20.0,
-    "Frijol": 35.0,
-    "Arroz": 28.0,
-    "Aceite": 38.0,
-    "Salsa": 3.0,
-    "Refresco": 8.0
-  },
-  "margins": {
-    "Guacamole": 5.15,
-    "Taco al pastor": 2.8,
-    "Taco de res": 7.0,
-    "Taco de pollo": 7.4,
-    "Burrito": 32.26,
-    "Torta": 27.8,
-    "Orden de frijoles": 16.1,
-    "Quesadilla": 21.7
-  }
-}
+version https://git-lfs.github.com/spec/v1
+oid sha256:d1ad7128b7792653674b994e4c2b52ac1c3b063f265919c2c767be4fe66bc0e7
+size 650
