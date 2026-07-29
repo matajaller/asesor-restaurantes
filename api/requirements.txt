@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+python-multipart
+pandas
+openpyxl
+numpy
+scipy
+pytesseract
+Pillow
+torch
+transformers
