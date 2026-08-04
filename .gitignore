@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+uploads/
+users.json
+baseline.json
+*_baseline.json

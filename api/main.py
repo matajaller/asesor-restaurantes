@@ -1,14 +1,17 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import json, hashlib, os, shutil, sys
+import json, hashlib, os, shutil, sys, uuid
 import pandas as pd
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-# add the restaurant and receipt_ml folders to path so we can import from them
+# add the restaurant and receipts_ml folders to path so we can import from them
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "restaurant"))
-sys.path.append(os.path.join(os.path.dirname(__file__), "..", "receipt_ml"))
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "receipts_ml"))
+
+import scanner                    # same module the notebook uses
+import restaurant_core as rc      # matching engine, loader and margins from the notebook
 
 app = FastAPI(title="Asesor de Restaurante API")
 
@@ -25,6 +28,11 @@ UPLOAD_DIR = "uploads"
 USERS_FILE = "users.json"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+# how confident a fuzzy match has to be before we propose a price update
+MIN_MATCH_SCORE = float(os.getenv("MIN_MATCH_SCORE", "0.6"))
+BASELINE_DROP = 0.30   # same threshold as CELL 12
+
+
 # ---- auth helpers ----
 def load_users():
     if not os.path.exists(USERS_FILE):
@@ -39,6 +47,7 @@ def save_users(users):
 def hash_password(pw):
     return hashlib.sha256(pw.encode()).hexdigest()
 
+
 # ---- request/response models ----
 class LoginRequest(BaseModel):
     username: str
@@ -48,6 +57,7 @@ class RegisterRequest(BaseModel):
     username: str
     password: str
     restaurant_name: str
+
 
 # ---- auth endpoints ----
 @app.post("/register")
@@ -65,6 +75,7 @@ def register(req: RegisterRequest):
     save_users(users)
     return {"ok": True, "message": "Cuenta creada."}
 
+
 @app.post("/login")
 def login(req: LoginRequest):
     users = load_users()
@@ -79,6 +90,7 @@ def login(req: LoginRequest):
         "restaurant_name": user["restaurant_name"],
         "excel_path": user.get("excel_path")
     }
+
 
 # ---- excel upload endpoint ----
 @app.post("/upload-excel")
@@ -95,64 +107,122 @@ async def upload_excel(username: str, file: UploadFile = File(...)):
         save_users(users)
     return {"ok": True, "path": save_path}
 
-# ---- margins endpoint ----
-@app.get("/margins")
-def get_margins(username: str):
-    # load the user's Excel file and compute margins
+
+# ---- shared helpers ----
+def _user_excel(username):
+    # look up the user's Excel and make sure it's actually there
     users = load_users()
     if username not in users:
         raise HTTPException(404, "Usuario no encontrado.")
-    excel_path = users[username].get("excel_path")
-    if not excel_path or not os.path.exists(excel_path):
+    path = users[username].get("excel_path")
+    if not path or not os.path.exists(path):
         raise HTTPException(404, "No se ha subido un archivo Excel todavia.")
+    return path
+
+
+def _baseline_path(username):
+    return os.path.join(UPLOAD_DIR, f"{username}_baseline.json")
+
+
+def _resolve_ing(excel_path):
+    """Resolve the sheets and columns properly instead of guessing by position."""
+    tables, report = rc.load_tables(excel_path)
+    if tables is None:
+        raise HTTPException(422, "; ".join(report["problems"]) or "No se pudo leer el archivo.")
+    return tables, report
+
+
+# ---- margins endpoint ----
+@app.get("/margins")
+def get_margins(username: str):
+    # full pipeline: assign_sheets + resolve_columns + compute_margins
+    excel_path = _user_excel(username)
     try:
-        xls = pd.ExcelFile(excel_path)
-        # read the sheets — assumes standard sheet names for now
-        ing = pd.read_excel(xls, xls.sheet_names[0])
-        dsh = pd.read_excel(xls, xls.sheet_names[1])
-        rec = pd.read_excel(xls, xls.sheet_names[2])
-        # basic margin calculation: cost per dish / sell price
+        tables, report = _resolve_ing(excel_path)
+        m = rc.compute_margins(tables["ingredients"], tables["dishes"], tables["recipes"])
+
+        # baseline holds the last seen margin per dish, for drop alerts
+        bpath = _baseline_path(username)
+        baseline = {}
+        if os.path.exists(bpath):
+            with open(bpath, encoding="utf-8") as f:
+                baseline = json.load(f)
+
         margins = []
-        for _, dish in dsh.iterrows():
-            dish_name = dish.iloc[0]
-            sell_price = dish.iloc[1]
-            # sum ingredient costs for this dish
-            dish_recipes = rec[rec.iloc[:, 0] == dish_name]
-            cost = 0
-            for _, recipe_row in dish_recipes.iterrows():
-                ingredient = recipe_row.iloc[1]
-                quantity = recipe_row.iloc[2]
-                ing_row = ing[ing.iloc[:, 0] == ingredient]
-                if not ing_row.empty:
-                    unit_price = ing_row.iloc[0, 2]
-                    cost += quantity * unit_price
-            margin = round((sell_price - cost) / sell_price * 100, 1) if sell_price else 0
+        for _, row in m.iterrows():
+            dish = str(row["dish"])
+            pct = float(row["margin_pct"])
+            prev = baseline.get(dish)
+            # two different signals: a thin margin now, vs a margin that fell
+            drop = round((prev - pct) / prev, 3) if prev else None
             margins.append({
-                "dish": dish_name,
-                "sell_price": sell_price,
-                "cost": round(cost, 2),
-                "margin_pct": margin,
-                "alert": margin < 30   # flag dishes below 30% margin
+                "dish": dish,
+                "sell_price": float(row["sell_price"]),
+                "cost": float(row["cost"]),
+                "margin": float(row["margin"]),
+                "margin_pct": pct,
+                "baseline_pct": prev,
+                "drop_pct": drop,
+                "alert_low": pct < 30,
+                "alert_drop": bool(drop is not None and drop >= BASELINE_DROP),
             })
-        return {"ok": True, "margins": margins}
+
+        # report carries the trust gate confidence so the frontend can show it
+        return {"ok": True, "margins": margins, "report": report}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(500, f"Error al procesar el archivo: {e}")
+
+
+@app.post("/save-baseline")
+def save_baseline(username: str):
+    """Snapshot current margins so later calls can flag drops against them."""
+    excel_path = _user_excel(username)
+    tables, _ = _resolve_ing(excel_path)
+    m = rc.compute_margins(tables["ingredients"], tables["dishes"], tables["recipes"])
+    snap = {str(r["dish"]): float(r["margin_pct"]) for _, r in m.iterrows()}
+    with open(_baseline_path(username), "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=2)
+    return {"ok": True, "dishes": len(snap)}
+
 
 # ---- receipt scan endpoint ----
 @app.post("/scan-receipt")
 async def scan_receipt_endpoint(username: str, file: UploadFile = File(...)):
-    # save the uploaded receipt image temporarily
-    img_path = os.path.join(UPLOAD_DIR, f"{username}_receipt_{file.filename}")
-    with open(img_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+    # scans the receipt and proposes updates, writes nothing until /apply-prices
+    excel_path = _user_excel(username)
+
+    # uuid in the name so two uploads of "recibo.jpg" don't overwrite each other
+    safe_name = os.path.basename(file.filename or "receipt.jpg")
+    img_path = os.path.join(UPLOAD_DIR, f"{username}_{uuid.uuid4().hex[:8]}_{safe_name}")
+
     try:
-        # import the scanner from the restaurant notebook logic
-        # for now return a placeholder — we wire the real scanner next
+        # save the uploaded receipt image temporarily
+        with open(img_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+
+        items = scanner.scan_receipt(img_path)
+        if not items:
+            return {"ok": True, "items": [], "proposals": [],
+                    "message": "No se extrajeron lineas del recibo."}
+
+        tables, _ = _resolve_ing(excel_path)
+        ing = tables["ingredients"]   # already renamed by resolve_columns
+
+        proposals = scanner.match_receipt_items(
+            items, ing, "ingredient", "price", min_score=MIN_MATCH_SCORE
+        )
+        n_ok = sum(1 for p in proposals if p["accepted"])
+
         return {
             "ok": True,
-            "items": [],
-            "message": "Scanner pendiente de integracion."
+            "items": items,
+            "proposals": proposals,
+            "message": f"{len(items)} linea(s) extraida(s), {n_ok} coincidencia(s)."
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(500, f"Error al escanear: {e}")
     finally:
@@ -160,7 +230,43 @@ async def scan_receipt_endpoint(username: str, file: UploadFile = File(...)):
         if os.path.exists(img_path):
             os.remove(img_path)
 
+
+# ---- apply prices endpoint ----
+@app.post("/apply-prices")
+async def apply_prices(username: str, proposals: list[dict]):
+    # the only place we write back to the user's Excel
+    excel_path = _user_excel(username)
+    try:
+        tables, report = _resolve_ing(excel_path)
+        ing = tables["ingredients"]
+        applied = scanner.apply_price_updates(proposals, ing, "ingredient", "price")
+
+        if applied:
+            # write only the ingredients sheet back, leave the others untouched
+            hoja = report["sheets"]["ingredients"]["sheet"]
+            original = pd.read_excel(excel_path, sheet_name=hoja)
+            col_precio = report["columns"]["ingredients"]["price"]["column"]
+            col_ing = report["columns"]["ingredients"]["ingredient"]["column"]
+            for a in applied:
+                mask = original[col_ing].astype(str) == str(a["ingredient"])
+                original.loc[mask, col_precio] = a["new_price"]
+
+            with pd.ExcelWriter(excel_path, engine="openpyxl",
+                                mode="a", if_sheet_exists="replace") as w:
+                original.to_excel(w, sheet_name=hoja, index=False)
+
+        return {"ok": True, "applied": applied, "count": len(applied)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Error al aplicar precios: {e}")
+
+
 # ---- health check ----
 @app.get("/")
 def root():
-    return {"status": "ok", "message": "Asesor de Restaurante API"}
+    return {
+        "status": "ok",
+        "message": "Asesor de Restaurante API",
+        "scanner_loaded": scanner._MODEL is not None,
+    }
