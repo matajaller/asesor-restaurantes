@@ -10,7 +10,6 @@ from scipy.optimize import linear_sum_assignment
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "restaurant"))
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "receipts_ml"))
 
-import scanner                    # same module the notebook uses
 import restaurant_core as rc      # matching engine, loader and margins from the notebook
 
 app = FastAPI(title="Asesor de Restaurante API")
@@ -31,6 +30,16 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 # how confident a fuzzy match has to be before we propose a price update
 MIN_MATCH_SCORE = float(os.getenv("MIN_MATCH_SCORE", "0.6"))
 BASELINE_DROP = 0.30   # same threshold as CELL 12
+
+# the ML scanner only runs where the model and Tesseract are installed, which is
+# the local machine, not the Render deploy. Set SCANNER_ENABLED=1 to turn it on.
+SCANNER_ENABLED = os.getenv("SCANNER_ENABLED", "0") == "1"
+
+
+def _get_scanner():
+    """Imported lazily so the server never pulls torch in unless it has to."""
+    import scanner
+    return scanner
 
 
 # ---- auth helpers ----
@@ -191,14 +200,21 @@ def save_baseline(username: str):
 @app.post("/scan-receipt")
 async def scan_receipt_endpoint(username: str, file: UploadFile = File(...)):
     # scans the receipt and proposes updates, writes nothing until /apply-prices
+    if not SCANNER_ENABLED:
+        raise HTTPException(
+            503,
+            "El escaner ML no esta disponible en esta instalacion. "
+            "Se ejecuta localmente desde el notebook."
+        )
+
     excel_path = _user_excel(username)
+    scanner = _get_scanner()
 
     # uuid in the name so two uploads of "recibo.jpg" don't overwrite each other
     safe_name = os.path.basename(file.filename or "receipt.jpg")
     img_path = os.path.join(UPLOAD_DIR, f"{username}_{uuid.uuid4().hex[:8]}_{safe_name}")
 
     try:
-        # save the uploaded receipt image temporarily
         with open(img_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
 
@@ -208,7 +224,7 @@ async def scan_receipt_endpoint(username: str, file: UploadFile = File(...)):
                     "message": "No se extrajeron lineas del recibo."}
 
         tables, _ = _resolve_ing(excel_path)
-        ing = tables["ingredients"]   # already renamed by resolve_columns
+        ing = tables["ingredients"]
 
         proposals = scanner.match_receipt_items(
             items, ing, "ingredient", "price", min_score=MIN_MATCH_SCORE
@@ -226,7 +242,6 @@ async def scan_receipt_endpoint(username: str, file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(500, f"Error al escanear: {e}")
     finally:
-        # clean up the temp image
         if os.path.exists(img_path):
             os.remove(img_path)
 
@@ -268,5 +283,5 @@ def root():
     return {
         "status": "ok",
         "message": "Asesor de Restaurante API",
-        "scanner_loaded": scanner._MODEL is not None,
+        "scanner_enabled": SCANNER_ENABLED,
     }
