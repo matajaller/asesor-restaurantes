@@ -9,3 +9,4 @@ pytesseract
 Pillow
 torch
 transformers
+PyMuPDF==1.24.14

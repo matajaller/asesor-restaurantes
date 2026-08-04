@@ -14,7 +14,7 @@ import threading
 # Hub is the safer one on a server — Git LFS pointers don't resolve there.
 MODEL_DIR = os.getenv(
     "MODEL_DIR",
-    os.path.join(os.path.dirname(__file__), "..", "receipt_ml", "modelo_recibos_v2"),
+    os.path.join(os.path.dirname(__file__), "..", "receipts_ml", "modelo_recibos_v2"),
 )
 MODEL_REPO = os.getenv("MODEL_REPO", "").strip()
 
@@ -140,14 +140,30 @@ def _group_line_items(words, boxes, labels, row_tol=40):
             items.append(it)
     return items
 
+def _to_image(path):
+    """PDFs get page 1 rendered to PNG first, PIL can't open them directly."""
+    if not str(path).lower().endswith(".pdf"):
+        return path, None
+    import fitz, tempfile, uuid
+    doc = fitz.open(path)
+    if doc.page_count == 0:
+        doc.close()
+        raise ValueError("El PDF no tiene paginas.")
+    pix = doc[0].get_pixmap(dpi=200)    
+    temp = os.path.join(tempfile.gettempdir(), f"recibo_{uuid.uuid4().hex[:8]}.png")
+    pix.save(temp)
+    doc.close()
+    return temp, temp                    
 
 def scan_receipt(image_path, lang="spa"):
-    """OCR + ML → list of {desc, qty, unit, price, total} dicts."""
+    """OCR + ML → list of {desc, qty, unit, price, total} dicts.
+    Raises on unreadable files, returns [] when the file was fine but had nothing."""
     from PIL import Image, ImageOps, ImageFilter
     import pytesseract
 
+    ruta, temporal = _to_image(image_path)
     try:
-        img = Image.open(image_path).convert("L")
+        img = Image.open(ruta).convert("L")
         img = ImageOps.autocontrast(img)
         img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
         img = img.filter(ImageFilter.SHARPEN)
@@ -164,16 +180,17 @@ def scan_receipt(image_path, lang="spa"):
                   int((r.left + r.width) * 1000 / W),
                   int((r.top + r.height) * 1000 / H)]
                  for _, r in d.iterrows()]
-    except Exception as e:
-        print(f"OCR falló: {e}")
-        return []
+    finally:
+        # the rendered page is only needed for the OCR pass
+        if temporal and os.path.exists(temporal):
+            os.remove(temporal)
 
     if not words:
         return []
 
     mdl, prc = _load_scanner()
     if mdl is None:
-        return []
+        raise RuntimeError(f"El modelo no se pudo cargar desde {MODEL_REPO or MODEL_DIR}")
 
     labels = _predict_labels(mdl, prc, words, boxes)
     return _group_line_items(words, boxes, labels)
