@@ -80,18 +80,17 @@ The notebook is not run-all safe. From a fresh kernel run these in order:
 |------|--------------|
 | 1  | Libraries |
 | 2  | Paths — finds the repo root, defines MODEL_PATH and RECIBOS_DIR |
-| 3  | Matching engine — `best_match()` |
-| 4  | Vocabulary dicts |
-| 5  | Flexible loader — `assign_sheets()`, `resolve_columns()` |
+| 3  | Imports the matching engine, vocabulary, loader and margins from `api/restaurant_core.py` |
 | 10 | Confirmation gate — `read_and_report()` |
-| 11 | `compute_margins()` |
-| 12 | Snapshot and alerts — `load_snapshot()` |
-| 13 | Run cell — loads the Excel, creates `ing`, `dsh`, `rec` |
-| 15 | ML scanner — imports `api/scanner.py` |
+| 12 | Snapshot and alerts — `make_snapshot()`, `detect_alerts()` |
+| 13 | Run cell — loads the Excel, creates `ing`, `dsh`, `rec`, shows margins and alerts |
+| 15 | ML scanner — imports `api/scanner.py`, defines `update_prices_from_receipt()` |
 | 15b | Random receipt picker (testing only) |
 | 16 | Demo — scans a receipt and updates prices |
 
-Skipping 11 or 12 makes cell 13 fail with a `NameError`.
+Skipping cell 12 makes cell 13 fail with a `NameError`. Cells 4, 5 and 11 were
+removed — that logic now lives in `api/restaurant_core.py` and cell 3 imports it,
+so the notebook and the API always run the same code.
 
 CELL 2 prints every resolved path with OK or FALTA. If anything reads FALTA,
 stop there — later cells will fail in less obvious ways.
