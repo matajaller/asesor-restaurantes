@@ -79,18 +79,22 @@ The notebook is not run-all safe. From a fresh kernel run these in order:
 | Cell | What it does |
 |------|--------------|
 | 1  | Libraries |
-| 2  | Paths — finds the repo root, defines MODEL_PATH and RECIBOS_DIR |
+| 2  | Paths and configuration — finds the repo root, defines MODEL_PATH, RECIBOS_DIR, RESTAURANT_FILE |
 | 3  | Imports the matching engine, vocabulary, loader and margins from `api/restaurant_core.py` |
-| 10 | Confirmation gate — `read_and_report()` |
-| 12 | Snapshot and alerts — `make_snapshot()`, `detect_alerts()` |
-| 13 | Run cell — loads the Excel, creates `ing`, `dsh`, `rec`, shows margins and alerts |
-| 15 | ML scanner — imports `api/scanner.py`, defines `update_prices_from_receipt()` |
-| 15b | Random receipt picker (testing only) |
-| 16 | Demo — scans a receipt and updates prices |
+| 4  | Snapshot and alerts — `make_snapshot()`, `detect_alerts()` |
+| 5  | Run — loads the Excel, shows how it was interpreted, prints margins and alerts |
+| 6  | ML scanner — imports `api/scanner.py`, defines `update_prices_from_receipt()` |
+| 6b | Random receipt picker (testing only) |
+| 7  | Validation: how the matcher handles realistic near-misses |
+| 8  | Validation: row grouping tolerance across a sample (defines `_ocr`) |
+| 9  | Corpus composition breakdown |
+| 10 | Demo — scans a receipt, shows the proposed changes, then applies them |
+| 11 | Validation: row tolerance on a single receipt (needs cell 8 first) |
+| 12 | Validation: adaptive tolerance vs a fixed value |
 
-Skipping cell 12 makes cell 13 fail with a `NameError`. Cells 4, 5 and 11 were
-removed — that logic now lives in `api/restaurant_core.py` and cell 3 imports it,
-so the notebook and the API always run the same code.
+From a fresh kernel run cells 1 to 6 in order. Cells 7 to 12 are validation and
+demo cells that can be run individually afterwards — cells 11 and 12 need cell 8
+first, since that is where `_ocr` is defined.
 
 CELL 2 prints every resolved path with OK or FALTA. If anything reads FALTA,
 stop there — later cells will fail in less obvious ways.
