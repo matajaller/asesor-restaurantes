@@ -6,7 +6,7 @@ pulled out of CELLs 3/4/5/11 so the notebook and the API run the same code.
 import re
 import unicodedata
 from difflib import SequenceMatcher
-
+import os
 import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
@@ -258,3 +258,47 @@ def load_tables(excel_path, sheet_overrides=None, column_overrides=None):
     if report["problems"]:
         return None, report
     return tables, report
+
+# ---- writing prices back ----
+def save_prices(excel_path, applied, report, backup_dir="historial"):
+    """
+    Write updated ingredient prices into the original workbook, keeping a dated
+    copy of the previous version first.
+
+    The working file keeps its name so nothing else has to be repointed; every
+    update leaves a timestamped snapshot in historial/ next to it.
+    Returns (rows written, backup path).
+    """
+    if not applied:
+        return 0, None
+
+    import shutil
+    from datetime import datetime
+
+    # snapshot the file as it stands before touching anything
+    carpeta = os.path.join(os.path.dirname(os.path.abspath(excel_path)), backup_dir)
+    os.makedirs(carpeta, exist_ok=True)
+    base = os.path.splitext(os.path.basename(excel_path))[0]
+    ext = os.path.splitext(excel_path)[1]
+    sello = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    respaldo = os.path.join(carpeta, f"{base}_{sello}{ext}")
+    shutil.copy2(excel_path, respaldo)
+
+    hoja = report["sheets"]["ingredients"]["sheet"]
+    col_ing = report["columns"]["ingredients"]["ingredient"]["column"]
+    col_precio = report["columns"]["ingredients"]["price"]["column"]
+
+    original = pd.read_excel(excel_path, sheet_name=hoja)
+    escritos = 0
+    for a in applied:
+        mask = original[col_ing].astype(str).str.strip() == str(a["ingredient"]).strip()
+        if mask.any():
+            original.loc[mask, col_precio] = a["new_price"]
+            escritos += int(mask.sum())
+
+    # mode="a" + replace keeps every other sheet in the workbook untouched
+    with pd.ExcelWriter(excel_path, engine="openpyxl",
+                        mode="a", if_sheet_exists="replace") as w:
+        original.to_excel(w, sheet_name=hoja, index=False)
+
+    return escritos, respaldo

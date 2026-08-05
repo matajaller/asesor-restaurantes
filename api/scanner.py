@@ -288,6 +288,12 @@ def apply_price_updates(proposals, ingredientes_df, ingredient_col, price_col):
             continue
         idx = hits[0]
         old = ingredientes_df.at[idx, price_col]
+        # nothing to write if the receipt confirms the price we already have
+        try:
+            if abs(float(old) - float(p["new_price"])) < 0.005:
+                continue
+        except (TypeError, ValueError):
+            pass
         ingredientes_df.at[idx, price_col] = p["new_price"]
         applied.append({
             "ingredient": p["ingredient"],
