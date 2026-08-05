@@ -326,3 +326,40 @@ def best_match_unambiguous(value, candidates, margin=0.08, confident=0.85):
     if len(puntajes) > 1 and (punto - puntajes[1][1]) < margin:
         return None, 0.0          # weak and ambiguous, not worth the risk
     return mejor, punto
+
+# ---- writing margins back ----
+def save_margins(excel_path, margins_df, sheet_name=None):
+    """
+    Write the computed margins into the results sheet of the workbook.
+
+    Kept separate from the ingredients write: this sheet is output, so it gets
+    replaced wholesale every run rather than patched row by row.
+    Margen % goes in as a fraction to match how the sheet already stores it.
+    """
+    # context manager so Windows releases the file, otherwise Excel can't save
+    # over it while the kernel is still alive
+    with pd.ExcelFile(excel_path) as xls:
+        hojas = xls.sheet_names
+
+    # find the results sheet by name, it's deliberately excluded from assign_sheets
+    if sheet_name is None:
+        for s in hojas:
+            if any(_score(s, [x]) >= 0.85 for x in ("ganancias", "resultados", "margenes")):
+                sheet_name = s
+                break
+    if sheet_name is None:
+        raise ValueError(f"No se encontro una hoja de resultados. Hojas: {hojas}")
+
+    salida = pd.DataFrame({
+        "Platillo":        margins_df["dish"],
+        "Precio de venta": margins_df["sell_price"],
+        "Costo":           margins_df["cost"],
+        "Ganancia":        margins_df["margin"],
+        "Margen %":        (margins_df["margin_pct"] / 100).round(6),
+    })
+
+    with pd.ExcelWriter(excel_path, engine="openpyxl",
+                        mode="a", if_sheet_exists="replace") as w:
+        salida.to_excel(w, sheet_name=sheet_name, index=False)
+
+    return sheet_name, len(salida)
