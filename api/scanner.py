@@ -106,8 +106,21 @@ def _predict_labels(mdl, prc, words, boxes):
     return labels
 
 
-def _group_line_items(words, boxes, labels, row_tol=40):
+def _group_line_items(words, boxes, labels, row_tol=None):
     # group tokens into rows by vertical center, then read each row left to right
+    #
+    # row_tol scales to the document instead of being a fixed number: a dense
+    # restaurant bill has short boxes and needs a tight tolerance, a sparse gas
+    # receipt has tall ones and needs a loose one. A fixed value fits whichever
+    # document type happened to be sampled most.
+    if row_tol is None:
+        alturas = sorted(b[3] - b[1] for b in boxes if b[3] > b[1])
+        if alturas:
+            mediana = alturas[len(alturas) // 2]
+            row_tol = max(8, min(40, int(mediana * 1.2)))
+        else:
+            row_tol = 15
+
     rows = {}
     for w, b, l in zip(words, boxes, labels):
         if l == "O":
