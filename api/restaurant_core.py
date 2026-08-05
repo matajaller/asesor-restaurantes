@@ -302,3 +302,27 @@ def save_prices(excel_path, applied, report, backup_dir="historial"):
         original.to_excel(w, sheet_name=hoja, index=False)
 
     return escritos, respaldo
+
+def best_match_unambiguous(value, candidates, margin=0.08, confident=0.85):
+    """
+    Score every candidate, and refuse to choose when the top two are too close.
+
+    A truncated line like 'Tortilla' scores about the same against
+    'Tortilla de maiz' and 'Tortilla de harina', so picking one is a coin flip.
+    But a strong score is trustworthy even with a close runner-up: 'Tortilla de
+    har' at 0.91 is a real match, not a guess. So the margin only arbitrates
+    below `confident`.
+    Returns (match, score), or (None, 0.0) when the call is too close.
+    """
+    puntajes = sorted(
+        ((c, _score(value, [str(c)])) for c in candidates),
+        key=lambda x: x[1], reverse=True
+    )
+    if not puntajes:
+        return None, 0.0
+    mejor, punto = puntajes[0]
+    if punto >= confident:
+        return mejor, punto
+    if len(puntajes) > 1 and (punto - puntajes[1][1]) < margin:
+        return None, 0.0          # weak and ambiguous, not worth the risk
+    return mejor, punto
