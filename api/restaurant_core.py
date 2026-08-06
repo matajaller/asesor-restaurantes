@@ -217,11 +217,15 @@ def compute_margins(ing, dsh, rec):
 def load_tables(excel_path, sheet_overrides=None, column_overrides=None):
     """
     Same pipeline as the notebook's trust gate, but returns the report instead of
-    printing it, so the API can hand confidence back to the frontend.
+    printing it, so any caller can hand confidence back to the user.
     Returns (tables, report). tables is None when a required concept is missing.
     """
-    xls = pd.ExcelFile(excel_path)
-    assigned = assign_sheets(xls, sheet_overrides)
+    # read every sheet up front and close the handle, otherwise Windows keeps the
+    # file locked and Excel can't save over it while the kernel is alive
+    with pd.ExcelFile(excel_path) as xls:
+        assigned = assign_sheets(xls, sheet_overrides)
+        crudas = {s: pd.read_excel(xls, s) for s in xls.sheet_names}
+
     report = {"sheets": {}, "columns": {}, "problems": []}
 
     raw = {}
@@ -230,7 +234,7 @@ def load_tables(excel_path, sheet_overrides=None, column_overrides=None):
         if sheet is None:
             report["problems"].append(f"No se identifico la hoja de {SPANISH[concept]}.")
         else:
-            raw[concept] = pd.read_excel(xls, sheet)
+            raw[concept] = crudas[sheet]
 
     if len(raw) < len(CONCEPTS):
         return None, report
