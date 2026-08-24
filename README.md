@@ -1,15 +1,34 @@
 # Asesor de Restaurante
 
-Master's thesis project — restaurant margin monitor with an ML receipt scanner.
+Master's thesis artefact — a restaurant margin monitor with a fine-tuned receipt scanner.
+
+A small restaurant tracks ingredient costs in a spreadsheet, but nobody updates it
+after every delivery, so margins drift out of date without anyone noticing. This
+tool closes that loop: photograph a receipt, and the ingredient prices, the dish
+margins and the alerts all update themselves.
 
 Two components:
-- **Margin monitor** — reads an Excel file with ingredients, dishes and recipes,
-  computes margins per dish and alerts when a margin drops 30% or more.
-- **Receipt scanner** — LayoutLMv3 fine-tuned on 149 labeled receipts, extracts
-  line items from receipt photos and updates ingredient prices from them.
+- **Margin monitor** — reads a restaurant's own Excel workbook, works out the cost
+  and margin of every dish, and flags margins that have dropped since last time.
+- **Receipt scanner** — LayoutLMv3 fine-tuned over three rounds on 180 labelled
+  receipts, extracting line items from receipt photos.
 
 Pipeline: receipt photo -> Tesseract OCR -> LayoutLMv3 -> line items ->
 match against ingredients -> update prices -> recompute margins -> save to Excel.
+
+---
+
+## What makes this more than a wrapper
+
+The workbook is not a template. `assign_sheets()` and `resolve_columns()` work out
+which sheet holds ingredients and which column holds prices, using the Hungarian
+algorithm over a blend of header similarity and column-content signals. A sheet
+called "Productos para comprar" resolves to ingredients with no configuration.
+
+Matching is precision-first throughout: a wrong price update is worse than a
+missed one. `best_match_unambiguous()` refuses to choose when two ingredients
+score too closely, so a truncated line reading "Tortilla" is rejected rather than
+coin-flipping between "Tortilla de maíz" and "Tortilla de harina".
 
 ---
 
@@ -17,8 +36,8 @@ match against ingredients -> update prices -> recompute margins -> save to Excel
 
 ### 1. Clone with Git LFS
 
-The trained models are stored in Git LFS. A plain clone only pulls pointer
-files and the notebook will fail with a confusing error when loading the model.
+The trained models are stored in Git LFS. A plain clone only pulls pointer files
+and the notebook fails with a confusing error when loading the model.
 
 ```bash
 git lfs install
@@ -27,20 +46,19 @@ cd "Final Project Repo"
 git lfs pull
 ```
 
-Check it worked — the file should be hundreds of MB, not a few hundred bytes:
+Check it worked — the weights file should be hundreds of MB, not hundreds of bytes:
 
 ```bash
-dir receipts_ml\modelo_recibos_v2
+dir receipts_ml\modelo_recibos_v3
 ```
 
 ### 2. Tesseract OCR
 
 Not a pip package, it has to be installed separately.
 
-- Download the Windows installer from
-  https://github.com/UB-Mannheim/tesseract/wiki
+- Windows installer: https://github.com/UB-Mannheim/tesseract/wiki
 - Install to the default location: `C:\Program Files\Tesseract-OCR\`
-- **During install, tick the Spanish language pack** — the scanner runs with
+- **Tick the Spanish language pack during install** — the scanner runs with
   `lang="spa"` and returns nothing without it.
 
 Verify:
@@ -58,11 +76,17 @@ tesseract --list-langs
 conda create -n receipts python=3.11
 conda activate receipts
 pip install -r api/requirements.txt
+pip install torch --index-url https://download.pytorch.org/whl/cu124
 ```
+
+The separate torch line installs the CUDA build. CPU-only works but the scanner
+takes a few seconds per receipt instead of a fraction of one. `api/requirements.txt`
+covers the margin pipeline only; the scanner also needs `transformers`,
+`pytesseract`, `Pillow` and `PyMuPDF`.
 
 ---
 
-## Running the notebook
+## Running it
 
 Open `Restaurant/asesor_restaurante_en(NEW).ipynb`:
 
@@ -74,15 +98,15 @@ python -m notebook
 
 ### Cell run order
 
-The notebook is not run-all safe. From a fresh kernel run these in order:
+The notebook is not run-all safe. From a fresh kernel run cells 1 to 6 in order.
 
 | Cell | What it does |
 |------|--------------|
 | 1  | Libraries |
-| 2  | Paths and configuration — finds the repo root, defines MODEL_PATH, RECIBOS_DIR, RESTAURANT_FILE |
+| 2  | Configuration and paths — finds the repo root, picks which model to load |
 | 3  | Imports the matching engine, vocabulary, loader and margins from `api/restaurant_core.py` |
 | 4  | Snapshot and alerts — `make_snapshot()`, `detect_alerts()` |
-| 5  | Run — loads the Excel, shows how it was interpreted, prints margins and alerts |
+| 5  | Run — loads the workbook, shows how it was interpreted, prints margins and alerts |
 | 6  | ML scanner — imports `api/scanner.py`, defines `update_prices_from_receipt()` |
 | 6b | Random receipt picker (testing only) |
 | 7  | Validation: how the matcher handles realistic near-misses |
@@ -91,97 +115,94 @@ The notebook is not run-all safe. From a fresh kernel run these in order:
 | 10 | Demo — scans a receipt, shows the proposed changes, then applies them |
 | 11 | Validation: row tolerance on a single receipt (needs cell 8 first) |
 | 12 | Validation: adaptive tolerance vs a fixed value |
+| 13 | Batch evaluation over the whole corpus |
 
-From a fresh kernel run cells 1 to 6 in order. Cells 7 to 12 are validation and
-demo cells that can be run individually afterwards — cells 11 and 12 need cell 8
-first, since that is where `_ocr` is defined.
+Cells 7 to 13 are validation and demo cells, run individually afterwards. Cells 11
+and 12 need cell 8 first, since that is where `_ocr` is defined.
 
-CELL 2 prints every resolved path with OK or FALTA. If anything reads FALTA,
-stop there — later cells will fail in less obvious ways.
+Cell 2 prints every resolved path with OK or FALTA. If anything reads FALTA, stop
+there — later cells fail in less obvious ways.
 
-### Quick test
+### Quick demo
 
-After cell 15:
+After cell 6:
 
 ```python
-ruta = receta_aleatoria()
+ruta = os.path.join(str(REPO_ROOT / "Restaurant" / "recibos_demo"), "IMG_2828.JPG")
 items = scan_receipt(ruta)
-for it in items:
-    print(it)
-```
-
-First scan takes 10-20 seconds while the model loads, then it stays cached.
-
-To see which prices would change without writing anything to the Excel:
-
-```python
 update_prices_from_receipt(items=items, dry_run=True)
 ```
+
+`dry_run=True` shows which prices would change without touching the workbook.
+Drop it to write for real — the previous version of the workbook is copied into
+`Restaurant/historial/` with a timestamp first, so nothing is lost.
+
+First scan takes 10-20 seconds while the model loads, then it stays cached.
 
 ---
 
 ## Folder structure
+
 Final Project Repo/
 +-- api/
-| +-- main.py FastAPI backend
-| +-- scanner.py scanner logic, shared with the notebook
+| +-- restaurant_core.py matching engine, vocabulary, loader, margins
+| +-- scanner.py OCR + model inference + price matching
+| +-- main.py FastAPI backend (exploratory, not part of the artefact)
 | +-- requirements.txt
 +-- Restaurant/
-| +-- asesor_restaurante_en.ipynb main notebook
-| +-- costos_restaurante.xlsx template Excel
+| +-- asesor_restaurante_en(NEW).ipynb main notebook
+| +-- costos_restaurante.xlsx example workbook
+| +-- recibos_demo/ demo receipts
+| +-- historial/ timestamped workbook backups
 +-- receipts_ml/
-| +-- modelo_recibos/ v1 model, kept for comparison
-| +-- modelo_recibos_v2/ v2 model, current
+| +-- modelo_recibos/ v1, kept for comparison
+| +-- modelo_recibos_v2/ v2
+| +-- modelo_recibos_v3/ v3, current
 | +-- entrenamiento_recibos.ipynb training notebook
-| +-- Receipt Scanner/
-| +-- Receipts (General)/Recibos/ 897 original receipts
-| +-- receipts_png/ 1086 rendered PNGs
+| +-- train_data_v3.json 180 labelled receipts
+| +-- Receipt Scanner/ the receipt corpus
 +-- Financial/
-+-- app/ Streamlit version, kept as backup
++-- app/ Streamlit version, superseded
 
-`scanner.py` lives in `api/` and is imported by both the notebook and the
-backend, so the two always run the same extraction code.
+
+`restaurant_core.py` and `scanner.py` live in `api/` and are imported by both the
+notebook and the backend, so there is only ever one copy of the logic.
 
 ---
 
-## Model
+## The model
 
 LayoutLMv3ForTokenClassification, fine-tuned from `microsoft/layoutlmv3-base`.
 11 BIO labels: O, B/I-DESC, B/I-QTY, B/I-UNIT, B/I-PRICE, B/I-TOTAL.
 
-| Version | Receipts | Global P/R |
-|---------|----------|-----------|
-| v1 | 100 | 97% / 97% |
-| v2 | 149 | 99% / 99% |
+| Version | Receipts | Global P/R | B-DESC recall |
+|---------|----------|-----------|---------------|
+| v1 | 100 | 97% / 97% | — |
+| v2 | 149 | 99% / 99% | 63% |
+| v3 | 180 | 97% / 97% | 77% |
+
+The v3 test split is randomly redrawn and contains dense supermarket receipts, so
+it is a harder test set than v2's — the two global figures are not directly
+comparable, and the drop is not a regression. What matters is B-DESC recall, which
+was the bottleneck.
+
+### Token accuracy is not pipeline accuracy
+
+Measured across all 897 receipts, v2 scored 99% at the token level but only **45%**
+of receipts yielded a usable description-and-price pair. That gap is the most
+useful result in the project: a token-level metric rewards the model for labelling
+the thousands of `O` tokens correctly, while the pipeline only works when the right
+tokens land on the same row and parse.
+
+Excluding parking, taxi and toll receipts — single-total documents with no line
+items to extract — the figure is 51%.
 
 ### Known limitations
 
-- **B-UNIT sits at 0%.** The training corpus is consumer expense receipts,
-  which don't contain unit words (kg, pza, lt). Documented as a data
-  limitation, not a bug.
-- **Domain mismatch.** The corpus is 868 expense receipts — snack (377),
-  gas (158), parking, taxi, tolls, software subscriptions — and contains no
-  supplier invoices. The reported accuracy is measured on single-purchase
-  consumer receipts, not on the multi-line supplier invoices the restaurant
-  tool consumes in production. A third training round on supplier invoices
-  is planned to measure and close this gap.
-- `row_tol=40` in `_group_line_items()` was tuned against consumer receipts
-  and will need re-tuning for denser invoice layouts.
-
----
-
-## Current status
-
-Working:
-- Margin monitor, end to end in the notebook
-- Receipt scanner, end to end in the notebook
-- Price matching with a confidence threshold (`min_score`, default 0.6)
-
-In progress:
-- FastAPI backend deployed at https://asesor-restaurantes.onrender.com —
-  the endpoints respond, but `/margins` still uses a simplified calculation
-  and the scanner endpoint needs a host with more memory than the current
-  plan provides
-- Bubble.io frontend — login page done, remaining pages not built yet
-
-The notebook is the working demo. The hosted app is not finished.
+- **B-UNIT sits near 0%.** The corpus is consumer expense receipts, which rarely
+  carry unit words. Where units do appear they are overwhelmingly SAT service
+  codes and fuel litres, not the kg and pza a restaurant supplier uses.
+- **Rows merge on rotated photos.** The line grouping scales its tolerance to the
+  document, but a photo taken at an angle can still fuse adjacent rows.
+- **Descriptions are the bottleneck, not prices.** In a breakdown of incomplete
+  lines, 24 were missing a description against only 3 missing a price.
