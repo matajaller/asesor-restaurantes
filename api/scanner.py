@@ -14,7 +14,7 @@ import threading
 # Hub is the safer one on a server — Git LFS pointers don't resolve there.
 MODEL_DIR = os.getenv(
     "MODEL_DIR",
-    os.path.join(os.path.dirname(__file__), "..", "receipts_ml", "modelo_recibos_v2"),
+    os.path.join(os.path.dirname(__file__), "..", "receipts_ml", "modelo_recibos_v3"),
 )
 MODEL_REPO = os.getenv("MODEL_REPO", "").strip()
 
