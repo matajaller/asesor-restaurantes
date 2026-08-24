@@ -105,6 +105,51 @@ def _predict_labels(mdl, prc, words, boxes):
             seen.add(wid)
     return labels
 
+def _rescatar_descripciones(words, boxes, labels, items, row_tol):
+    """
+    Fill in descriptions the model missed.
+
+    The model finds prices reliably but drops descriptions on layouts it wasn't
+    trained on. On a receipt the description sits to the LEFT of the price on the
+    same row, so any unlabelled tokens there are almost certainly the product
+    name. Only fires when a line has a price but no description — never overrides
+    what the model did label.
+    """
+    for it in items:
+        if it["desc"] or not it["price"]:
+            continue
+
+        # locate the token the price came from
+        pos = next((i for i, (w, l) in enumerate(zip(words, labels))
+                    if l.endswith("PRICE") and w == it["price"]), None)
+        if pos is None:
+            continue
+
+        yc = (boxes[pos][1] + boxes[pos][3]) // 2
+        x_precio = boxes[pos][0]
+
+        # unlabelled tokens on the same row, to the left of the price
+        izquierda = [
+            (b[0], w) for w, b, l in zip(words, boxes, labels)
+            if l == "O"
+            and abs(((b[1] + b[3]) // 2) - yc) <= max(4, row_tol // 2)
+            and b[0] < x_precio
+        ]
+        if not izquierda:
+            continue
+
+        izquierda.sort()
+        # drop leading quantity digits, they belong to CANT. not the description
+        texto = [w for _, w in izquierda]
+        while texto and texto[0].strip().rstrip(".").isdigit():
+            texto.pop(0)
+
+        if texto:
+            it["desc"] = " ".join(texto)
+            it["desc_rescatada"] = True     # flag it, this wasn't the model's work
+
+    return items
+
 
 def _group_line_items(words, boxes, labels, row_tol=None):
     # group tokens into rows by vertical center, then read each row left to right
@@ -151,7 +196,7 @@ def _group_line_items(words, boxes, labels, row_tol=None):
         it["desc"] = " ".join(it["desc"])
         if it["desc"] or it["price"]:
             items.append(it)
-    return items
+    return _rescatar_descripciones(words, boxes, labels, items, row_tol)
 
 def _to_image(path):
     """PDFs get page 1 rendered to PNG first, PIL can't open them directly."""
