@@ -307,6 +307,24 @@ def save_prices(excel_path, applied, report, backup_dir="historial"):
 
     return escritos, respaldo
 
+def _score_contenido(value, candidate):
+    """
+    Blend plain similarity with whole-token containment.
+
+    Receipts pad names with descriptors — "LIMON AGRIO SUPREMO" for "Limón" —
+    and SequenceMatcher punishes the extra words, scoring 0.42 on what is really
+    an exact hit. If every token of the ingredient appears as a token in the
+    description, that's strong evidence regardless of length.
+    Token-level, not substring, so "Ajo" doesn't match "AJONJOLI".
+    """
+    base = _score(value, [candidate])
+    t_val = set(normalize(value).split())
+    t_cand = [t for t in normalize(candidate).split() if t]
+    if t_cand and all(t in t_val for t in t_cand):
+        # contained outright — floor it high, but keep the ratio's ordering above that
+        return max(base, 0.88)
+    return base
+
 def best_match_unambiguous(value, candidates, margin=0.08, confident=0.85):
     """
     Score every candidate, and refuse to choose when the top two are too close.
@@ -319,7 +337,7 @@ def best_match_unambiguous(value, candidates, margin=0.08, confident=0.85):
     Returns (match, score), or (None, 0.0) when the call is too close.
     """
     puntajes = sorted(
-        ((c, _score(value, [str(c)])) for c in candidates),
+        ((c, _score_contenido(value, str(c))) for c in candidates),
         key=lambda x: x[1], reverse=True
     )
     if not puntajes:
