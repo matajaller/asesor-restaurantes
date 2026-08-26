@@ -3,18 +3,21 @@
 Master's thesis artefact — a restaurant margin monitor with a fine-tuned receipt scanner.
 
 A small restaurant tracks ingredient costs in a spreadsheet, but nobody updates it
-after every delivery, so margins drift out of date without anyone noticing. This
-tool closes that loop: photograph a receipt, and the ingredient prices, the dish
-margins and the alerts all update themselves.
+after every delivery, so margins drift out of date without anyone noticing. This tool
+closes that loop: photograph a receipt, and the ingredient prices, the dish margins
+and the alerts all update themselves.
 
 Two components:
-- **Margin monitor** — reads a restaurant's own Excel workbook, works out the cost
-  and margin of every dish, and flags margins that have dropped since last time.
+- **Margin monitor** — reads a restaurant's own Excel workbook, works out the cost and
+  margin of every dish, and flags margins that have dropped since last time.
 - **Receipt scanner** — LayoutLMv3 fine-tuned over three rounds on 180 labelled
   receipts, extracting line items from receipt photos.
 
-Pipeline: receipt photo -> Tesseract OCR -> LayoutLMv3 -> line items ->
-match against ingredients -> update prices -> recompute margins -> save to Excel.
+Pipeline: receipt photo → Tesseract OCR → LayoutLMv3 → line items → match against
+ingredients → update prices → recompute margins → save to Excel.
+
+Process documentation: see [PROCESS.md](PROCESS.md).
+Contextual review: see [CONTEXTUAL_REVIEW.md](CONTEXTUAL_REVIEW.md).
 
 ---
 
@@ -22,13 +25,17 @@ match against ingredients -> update prices -> recompute margins -> save to Excel
 
 The workbook is not a template. `assign_sheets()` and `resolve_columns()` work out
 which sheet holds ingredients and which column holds prices, using the Hungarian
-algorithm over a blend of header similarity and column-content signals. A sheet
-called "Productos para comprar" resolves to ingredients with no configuration.
+algorithm over a blend of header similarity and column-content signals. A sheet called
+"Productos para comprar" resolves to ingredients with no configuration.
 
-Matching is precision-first throughout: a wrong price update is worse than a
-missed one. `best_match_unambiguous()` refuses to choose when two ingredients
-score too closely, so a truncated line reading "Tortilla" is rejected rather than
-coin-flipping between "Tortilla de maíz" and "Tortilla de harina".
+Matching is precision-first throughout: a wrong price update is worse than a missed
+one, because it silently corrupts the cost base the restaurant makes decisions from.
+`best_match_unambiguous()` refuses to choose when two ingredients score too closely,
+so a truncated line reading "Tortilla" is rejected rather than coin-flipping between
+"Tortilla de maíz" and "Tortilla de harina".
+
+Nothing is written without a backup. Every price update copies the previous version of
+the workbook into `Restaurant/historial/` with a timestamp first.
 
 ---
 
@@ -36,8 +43,8 @@ coin-flipping between "Tortilla de maíz" and "Tortilla de harina".
 
 ### 1. Clone with Git LFS
 
-The trained models are stored in Git LFS. A plain clone only pulls pointer files
-and the notebook fails with a confusing error when loading the model.
+The trained models are stored in Git LFS. A plain clone only pulls pointer files and
+the notebook fails with a confusing error when loading the model.
 
 ```bash
 git lfs install
@@ -79,10 +86,10 @@ pip install -r api/requirements.txt
 pip install torch --index-url https://download.pytorch.org/whl/cu124
 ```
 
-The separate torch line installs the CUDA build. CPU-only works but the scanner
-takes a few seconds per receipt instead of a fraction of one. `api/requirements.txt`
-covers the margin pipeline only; the scanner also needs `transformers`,
-`pytesseract`, `Pillow` and `PyMuPDF`.
+The separate torch line installs the CUDA build. CPU-only works but the scanner takes
+a few seconds per receipt instead of a fraction of one. `api/requirements.txt` covers
+the margin pipeline only; the scanner also needs `transformers`, `pytesseract`,
+`Pillow` and `PyMuPDF`.
 
 ---
 
@@ -117,11 +124,12 @@ The notebook is not run-all safe. From a fresh kernel run cells 1 to 6 in order.
 | 12 | Validation: adaptive tolerance vs a fixed value |
 | 13 | Batch evaluation over the whole corpus |
 
-Cells 7 to 13 are validation and demo cells, run individually afterwards. Cells 11
-and 12 need cell 8 first, since that is where `_ocr` is defined.
+Cells 7 to 13 are validation and demo cells, run individually afterwards. Cells 11 and
+12 need cell 8 first, since that is where `_ocr` is defined.
 
-Cell 2 prints every resolved path with OK or FALTA. If anything reads FALTA, stop
-there — later cells fail in less obvious ways.
+Cell 2 prints every resolved path with OK or FALTA, and is the single place that
+decides which model version loads. If anything reads FALTA, stop there — later cells
+fail in less obvious ways.
 
 ### Quick demo
 
@@ -133,16 +141,14 @@ items = scan_receipt(ruta)
 update_prices_from_receipt(items=items, dry_run=True)
 ```
 
-`dry_run=True` shows which prices would change without touching the workbook.
-Drop it to write for real — the previous version of the workbook is copied into
-`Restaurant/historial/` with a timestamp first, so nothing is lost.
+`dry_run=True` shows which prices would change without touching the workbook. Drop it
+to write for real.
 
 First scan takes 10-20 seconds while the model loads, then it stays cached.
 
 ---
 
 ## Folder structure
-
 Final Project Repo/
 +-- api/
 | +-- restaurant_core.py matching engine, vocabulary, loader, margins
@@ -175,34 +181,45 @@ notebook and the backend, so there is only ever one copy of the logic.
 LayoutLMv3ForTokenClassification, fine-tuned from `microsoft/layoutlmv3-base`.
 11 BIO labels: O, B/I-DESC, B/I-QTY, B/I-UNIT, B/I-PRICE, B/I-TOTAL.
 
-| Version | Receipts | Global P/R | B-DESC recall |
-|---------|----------|-----------|---------------|
-| v1 | 100 | 97% / 97% | — |
-| v2 | 149 | 99% / 99% | 63% |
-| v3 | 180 | 97% / 97% | 77% |
+| Version | Receipts | Global P/R | B-DESC recall | Pipeline |
+|---------|----------|-----------|---------------|----------|
+| v1 | 100 | 97% / 97% | — | — |
+| v2 | 149 | 99% / 99% | 63% | 45% |
+| v3 | 180 | 97% / 97% | 77% | **61%** |
 
-The v3 test split is randomly redrawn and contains dense supermarket receipts, so
-it is a harder test set than v2's — the two global figures are not directly
-comparable, and the drop is not a regression. What matters is B-DESC recall, which
-was the bottleneck.
+The v3 test split is randomly redrawn and contains dense supermarket receipts, so it
+is a harder test set than v2's — the two global figures are not directly comparable,
+and the drop from 99% to 97% is not a regression. What matters is B-DESC recall, which
+was the bottleneck, and the pipeline figure.
 
 ### Token accuracy is not pipeline accuracy
 
-Measured across all 897 receipts, v2 scored 99% at the token level but only **45%**
-of receipts yielded a usable description-and-price pair. That gap is the most
-useful result in the project: a token-level metric rewards the model for labelling
-the thousands of `O` tokens correctly, while the pipeline only works when the right
-tokens land on the same row and parse.
+Measured across all 897 receipts, v2 scored 99% at the token level but only **45%** of
+receipts yielded a usable description-and-price pair. That gap is the most useful
+result in the project: a token-level metric rewards the model for labelling the
+thousands of `O` tokens correctly, while the pipeline only works when the right tokens
+land on the same row and parse.
 
-Excluding parking, taxi and toll receipts — single-total documents with no line
-items to extract — the figure is 51%.
+Round 3 lifted that figure to **61%** — a 36% relative improvement from 31 additional
+receipts. v3 also extracts 2.3 lines per receipt against v2's 1.7, with 61% of those
+lines complete against 52%.
+
+The gains are unevenly distributed. Snack receipts, the largest category at 377, rose
+from 53% to 79%; toll receipts from 0% to 31%. Flight receipts fell from 46% to 31%,
+the one clear regression, on a sample of 26.
+
+This distinction is not novel: the ICDAR 2019 SROIE competition scores receipt
+extraction at the field level rather than per token, for the same reason. See
+[CONTEXTUAL_REVIEW.md](CONTEXTUAL_REVIEW.md).
 
 ### Known limitations
 
-- **B-UNIT sits near 0%.** The corpus is consumer expense receipts, which rarely
-  carry unit words. Where units do appear they are overwhelmingly SAT service
-  codes and fuel litres, not the kg and pza a restaurant supplier uses.
+- **B-UNIT sits near 0%.** The corpus is consumer expense receipts, which rarely carry
+  unit words. Where units do appear they are overwhelmingly SAT service codes and fuel
+  litres, not the kg and pza a restaurant supplier uses.
 - **Rows merge on rotated photos.** The line grouping scales its tolerance to the
   document, but a photo taken at an angle can still fuse adjacent rows.
-- **Descriptions are the bottleneck, not prices.** In a breakdown of incomplete
-  lines, 24 were missing a description against only 3 missing a price.
+- **Descriptions are the bottleneck, not prices.** In a breakdown of incomplete lines,
+  24 were missing a description against only 3 missing a price.
+- **Matching is conservative by design.** Ingredients whose names are close to each
+  other are rejected rather than guessed, so some genuine matches are missed.
