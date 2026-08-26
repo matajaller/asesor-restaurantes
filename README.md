@@ -217,9 +217,16 @@ extraction at the field level rather than per token, for the same reason. See
 - **B-UNIT sits near 0%.** The corpus is consumer expense receipts, which rarely carry
   unit words. Where units do appear they are overwhelmingly SAT service codes and fuel
   litres, not the kg and pza a restaurant supplier uses.
-- **Rows merge on rotated photos.** The line grouping scales its tolerance to the
-  document, but a photo taken at an angle can still fuse adjacent rows.
+- **Skew correction is a single global fit.** Photographs taken at an angle put the
+  price column below its own description, which previously paired every price with the
+  wrong item. Row grouping now corrects for page skew, but the fit is one straight line
+  across the whole document, so it drifts near the page edges and can still separate a
+  line item from its price at the bottom of a long receipt.
 - **Descriptions are the bottleneck, not prices.** In a breakdown of incomplete lines,
   24 were missing a description against only 3 missing a price.
 - **Matching is conservative by design.** Ingredients whose names are close to each
   other are rejected rather than guessed, so some genuine matches are missed.
+- **The pipeline evaluation measures output, not correctness.** It counts a receipt as
+  successful when it yields a description-and-price pair, and cannot detect whether the
+  pair is correctly matched — a limitation that concealed the skew defect above until
+  the extracted values were read against the source images by hand.
