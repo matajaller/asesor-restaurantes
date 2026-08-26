@@ -105,51 +105,6 @@ def _predict_labels(mdl, prc, words, boxes):
             seen.add(wid)
     return labels
 
-def _rescatar_descripciones(words, boxes, labels, items, row_tol):
-    """
-    Fill in descriptions the model missed.
-
-    The model finds prices reliably but drops descriptions on layouts it wasn't
-    trained on. On a receipt the description sits to the LEFT of the price on the
-    same row, so any unlabelled tokens there are almost certainly the product
-    name. Only fires when a line has a price but no description — never overrides
-    what the model did label.
-    """
-    for it in items:
-        if it["desc"] or not it["price"]:
-            continue
-
-        # locate the token the price came from
-        pos = next((i for i, (w, l) in enumerate(zip(words, labels))
-                    if l.endswith("PRICE") and w == it["price"]), None)
-        if pos is None:
-            continue
-
-        yc = (boxes[pos][1] + boxes[pos][3]) // 2
-        x_precio = boxes[pos][0]
-
-        # unlabelled tokens on the same row, to the left of the price
-        izquierda = [
-            (b[0], w) for w, b, l in zip(words, boxes, labels)
-            if l == "O"
-            and abs(((b[1] + b[3]) // 2) - yc) <= max(4, row_tol // 2)
-            and b[0] < x_precio
-        ]
-        if not izquierda:
-            continue
-
-        izquierda.sort()
-        # drop leading quantity digits, they belong to CANT. not the description
-        texto = [w for _, w in izquierda]
-        while texto and texto[0].strip().rstrip(".").isdigit():
-            texto.pop(0)
-
-        if texto:
-            it["desc"] = " ".join(texto)
-            it["desc_rescatada"] = True     # flag it, this wasn't the model's work
-
-    return items
-
 
 def _group_line_items(words, boxes, labels, row_tol=None):
     # group tokens into rows by vertical center, then read each row left to right
@@ -165,12 +120,24 @@ def _group_line_items(words, boxes, labels, row_tol=None):
             row_tol = max(8, min(40, int(mediana * 1.2)))
         else:
             row_tol = 15
-
+    # receipts photographed at an angle put the price column systematically
+    # above or below its own description, so a token's raw y is not its row.
+    # fit the skew across the page and group by the deskewed y instead.
+    inclinacion = 0.0
+    if len(boxes) >= 8:
+        xs = [(b[0] + b[2]) / 2 for b in boxes]
+        ys = [(b[1] + b[3]) / 2 for b in boxes]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        var = sum((x - mx) ** 2 for x in xs)
+        if var > 0:
+            inclinacion = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var
+            inclinacion = max(-0.5, min(0.5, inclinacion))   # ignore implausible fits
+            
     rows = {}
     for w, b, l in zip(words, boxes, labels):
         if l == "O":
             continue
-        yc = (b[1] + b[3]) // 2
+        yc = int((b[1] + b[3]) / 2 - inclinacion * (b[0] + b[2]) / 2)
         if rows and min(abs(k - yc) for k in rows) <= row_tol:
             key = min(rows, key=lambda k: abs(k - yc))
         else:
@@ -196,7 +163,7 @@ def _group_line_items(words, boxes, labels, row_tol=None):
         it["desc"] = " ".join(it["desc"])
         if it["desc"] or it["price"]:
             items.append(it)
-    return _rescatar_descripciones(words, boxes, labels, items, row_tol)
+    return items
 
 def _to_image(path):
     """PDFs get page 1 rendered to PNG first, PIL can't open them directly."""
