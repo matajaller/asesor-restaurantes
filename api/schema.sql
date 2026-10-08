@@ -29,3 +29,26 @@ CREATE TABLE IF NOT EXISTS price_history (
     source        TEXT,
     recorded_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- One row per batch execution, so runs with different models can be compared
+CREATE TABLE IF NOT EXISTS batch_runs (
+    id           INTEGER PRIMARY KEY,
+    model_dir    TEXT NOT NULL,
+    receipts_dir TEXT NOT NULL,
+    started_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at  TEXT
+);
+
+-- One row per receipt per run: what the pipeline produced for that file
+CREATE TABLE IF NOT EXISTS receipt_results (
+    id             INTEGER PRIMARY KEY,
+    run_id         INTEGER NOT NULL REFERENCES batch_runs(id),
+    file_name      TEXT NOT NULL,
+    receipt_type   TEXT,
+    status         TEXT NOT NULL,          -- 'ok', 'empty' or 'error'
+    lines_total    INTEGER NOT NULL DEFAULT 0,
+    lines_complete INTEGER NOT NULL DEFAULT 0,
+    seconds        REAL,
+    error_message  TEXT,
+    UNIQUE (run_id, file_name)
+);
