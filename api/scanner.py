@@ -48,7 +48,8 @@ def _load_scanner():
         if _LOAD_FAILED:
             return None, None
 
-        from transformers import LayoutLMv3ForTokenClassification, AutoProcessor
+        from transformers import AutoConfig, AutoProcessor
+        from transformers import LayoutLMv3ForTokenClassification, LiltForTokenClassification
         import torch
 
         source = MODEL_REPO if MODEL_REPO else MODEL_DIR
@@ -61,7 +62,13 @@ def _load_scanner():
             # cap the threads — on a shared vCPU the default pool just fights itself
             torch.set_num_threads(int(os.getenv("TORCH_THREADS", "1")))
 
-            mdl = LayoutLMv3ForTokenClassification.from_pretrained(source)
+            # pick the class from the checkpoint, loading LiLT weights into a
+            # LayoutLMv3 shell silently initialises the whole network at random
+            cfg = AutoConfig.from_pretrained(source)
+            clase = (LiltForTokenClassification if cfg.model_type == "lilt"
+                     else LayoutLMv3ForTokenClassification)
+            mdl = clase.from_pretrained(source)
+            print(f"[scanner] Arquitectura: {cfg.model_type}")
             prc = AutoProcessor.from_pretrained(source, apply_ocr=False)
             device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -92,7 +99,8 @@ def _predict_labels(mdl, prc, words, boxes):
     enc = prc(blank, words, boxes=boxes, truncation=True,
               padding="max_length", max_length=512, return_tensors="pt")
     wids = enc.word_ids(0)
-    enc = {k: v.to(device) for k, v in enc.items()}
+        # LiLT is text + layout only, drop the image tensor the processor adds
+    enc = {k: v.to(device) for k, v in enc.items() if k != "pixel_values"}
 
     with torch.no_grad():
         logits = mdl(**enc).logits[0]

@@ -25,38 +25,61 @@ business needs current cost visibility at all — but they no longer inform the 
 The methodological literature is document AI: layout-aware language models, key
 information extraction, and the evaluation of both.
 
+Recording that shift honestly matters more than presenting a tidy bibliography. The
+proposal's sources were appropriate to the proposal. They stopped being sufficient the
+moment the artefact became a document-understanding system.
+
 ---
 
 ## Document understanding and layout-aware models
 
-**Xu, Y. et al. (2020) 'LayoutLM: Pre-training of Text and Layout for Document Image
-Understanding', *KDD*.**
+**Xu, Y., Li, M., Cui, L., Huang, S., Wei, F. and Zhou, M. (2020) 'LayoutLM:
+Pre-training of Text and Layout for Document Image Understanding', *Proceedings of the
+26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining*,
+pp. 1192–1200. Available at: https://arxiv.org/abs/1912.13318**
 
-[Your annotation: what does LayoutLM contribute, and why does treating layout as a
-first-class input matter for receipts specifically?]
+This is the paper that established the family of models used here. Its contribution is
+to treat spatial position as a first-class input rather than a preprocessing detail:
+each token carries 2D positional embeddings derived from its bounding box, so where a
+word sits on the page is part of what the model learns from.
+
+That matters for receipts specifically. A receipt communicates through position — the
+description sits left, the quantity centre, the price right — and a text-only model
+reading the same tokens as a flat sequence loses exactly the signal that distinguishes
+a unit price from a line total. The structure of the document is the information.
 
 **Huang, Y., Lv, T., Cui, L., Lu, Y. and Wei, F. (2022) 'LayoutLMv3: Pre-training for
 Document AI with Unified Text and Image Masking', *Proceedings of the 30th ACM
-International Conference on Multimedia*, pp. 4083–4091. doi:10.1145/3503161.3548112.**
+International Conference on Multimedia*, pp. 4083–4091. doi:10.1145/3503161.3548112.
+Available at: https://arxiv.org/abs/2204.08387**
 
 The model fine-tuned in this project. LayoutLMv3 pre-trains a multimodal Transformer
 with unified text and image masking, plus a word-patch alignment objective that
 predicts whether the image patch corresponding to a text word has been masked.
 
-[Your annotation: why did you choose v3 over v1 or v2? What did you learn from the
-paper that shaped how you used it — the token classification head, the 0–1000 bounding
-box normalisation, the 512-token limit?]
+v3 was chosen over its predecessors for two practical reasons. It is the current
+version of the family and reports the strongest results on the document understanding
+benchmarks. And it represents document images as linear patches rather than requiring
+a separate CNN visual backbone, which makes it lighter to fine-tune — a real constraint
+when training runs on a laptop GPU with 6 GB of memory.
+
+The model is used with a token classification head over 11 BIO labels, which is what
+allows a receipt to be read as a sequence of typed spans rather than a block of text.
 
 **Jaume, G., Ekenel, H.K. and Thiran, J.-P. (2019) 'FUNSD: A Dataset for Form
-Understanding in Noisy Scanned Documents', *ICDARW*.**
+Understanding in Noisy Scanned Documents', *ICDARW*, vol. 2, pp. 1–6. Available at:
+https://arxiv.org/abs/1905.13538**
 
-[Your annotation: relevance of the "noisy scanned" framing to your own photographed
-receipts, where rotation and uneven lighting caused row merging.]
+FUNSD is useful here less as a resource than as a framing. Its premise is that document
+understanding research had largely worked with clean documents, while real ones are
+noisy — skewed, low-contrast, poorly scanned.
 
-**Hong, T. et al. (2022) 'BROS: A Pre-Trained Language Model Focusing on Text and
-Layout for Better Key Information Extraction from Documents', *AAAI*.**
-
-[Your annotation.]
+That describes this project's input exactly. The receipts are photographed on a phone
+rather than scanned flat, and the resulting rotation is the direct cause of the
+row-merging failure documented in the evaluation: when a receipt is slightly tilted,
+tokens from adjacent rows overlap in vertical position and the grouping stage fuses
+them. FUNSD makes clear that this is a known, general condition of the problem rather
+than a defect in this particular dataset.
 
 ---
 
@@ -64,23 +87,23 @@ Layout for Better Key Information Extraction from Documents', *AAAI*.**
 
 **Huang, Z., Chen, K., He, J., Bai, X., Karatzas, D., Lu, S. and Jawahar, C.V. (2019)
 'ICDAR2019 Competition on Scanned Receipt OCR and Information Extraction', *ICDAR*,
-pp. 1516–1520.**
+pp. 1516–1520. Available at: https://arxiv.org/abs/2103.10213**
 
-The closest published analogue to this project's task. SROIE established a
-standardised dataset of 1000 scanned receipt images with annotations, across three
-tasks: text localisation, OCR, and key information extraction. Each receipt carries
-around four key text fields, such as goods name, unit price and total cost — closely
-matching the DESC, PRICE and TOTAL labels used here.
+The closest published analogue to this project's task. SROIE established a standardised
+dataset of 1000 scanned receipt images with annotations, across three tasks: text
+localisation, OCR, and key information extraction. Each receipt carries around four key
+text fields, such as goods name, unit price and total cost — closely matching the DESC,
+PRICE and TOTAL labels used here.
 
 Two findings from this paper directly informed how the artefact is evaluated and
 designed.
 
-**On evaluation.** SROIE's Task 3 protocol marks an extraction correct only if both
-the content and the category match the ground truth, and ranks by F1 computed over
-those field-level judgements. It does not score per token. This is the same distinction
-this project arrived at independently: a token-level accuracy figure rewards a model
-for correctly labelling the thousands of `O` tokens on a receipt, and can sit at 99%
-while most line items go unextracted. The pipeline-level measurement used here — what
+**On evaluation.** SROIE's Task 3 protocol marks an extraction correct only if both the
+content and the category match the ground truth, and ranks by F1 computed over those
+field-level judgements. It does not score per token. This is the same distinction this
+project arrived at independently: a token-level accuracy figure rewards a model for
+correctly labelling the thousands of `O` tokens on a receipt, and can sit at 99% while
+most line items go unextracted. The pipeline-level measurement used here — what
 proportion of receipts yield a usable description-and-price pair — is an analogue of
 SROIE's field-level scoring, applied to an unannotated corpus.
 
@@ -107,48 +130,58 @@ The caveat is that this competition predates LayoutLM, so it reflects the state 
 art in 2019 rather than now. It is precedent for hybrid design, not proof that hybrid
 design remains optimal.
 
-**Park, S. et al. (2019) 'CORD: A Consolidated Receipt Dataset for Post-OCR Parsing',
-*Document Intelligence Workshop at NeurIPS*.**
-
-[Your annotation: CORD is 1000 receipt images from Indonesian shops and restaurants —
-closer to this project's domain than SROIE. Worth noting whether a public dataset could
-have substituted for hand-labelling, and why it couldn't: Mexican receipts, Spanish
-product names, and matching against a specific restaurant's ingredient list.]
-
 ---
 
 ## The alternative architecture not taken
 
 **Kim, G. et al. (2022) 'OCR-free Document Understanding Transformer', *ECCV 2022*,
-pp. 498–517.**
+pp. 498–517. Available at: https://arxiv.org/abs/2111.15664**
 
 Donut removes the OCR stage entirely, mapping document images directly to structured
-output. That is directly relevant to this project's principal failure mode. The
-pipeline here runs OCR first and labels its output second, so an OCR error propagates
-into the labelling stage with no way back — and the diagnosis in this project was that
-descriptions fail far more often than prices, at the labelling stage rather than the
-OCR stage.
+output. That is directly relevant to this project's architecture, which runs OCR first
+and labels its output second, so an OCR error propagates into the labelling stage with
+no way back.
 
-[Your annotation: would an OCR-free approach have avoided the row-merging problem?
-What would it have cost — training data, compute, the ability to inspect intermediate
-output? The debugging in this project depended heavily on being able to dump OCR
-tokens and model labels separately, which an end-to-end model would not permit.]
+It is plausible that an OCR-free approach would have avoided the row-merging failure
+altogether, since there would be no separate grouping stage to merge anything. That
+possibility is worth stating rather than dismissing: it may well be the better
+architecture for this task.
+
+It was not pursued for two reasons. The first is cost — an end-to-end model of this
+kind needs substantially more training data and compute than 180 hand-labelled receipts
+on a single laptop GPU. The second is inspectability, and it mattered more than
+expected. The central diagnosis in this project — that descriptions fail at the
+labelling stage rather than at OCR — was only possible because the OCR tokens and the
+model's labels could be dumped and compared separately. On an end-to-end model, a
+missing description looks identical whether OCR failed, the model failed, or the
+grouping failed. Being able to see between the stages is what made the failure
+tractable.
 
 ---
 
 ## Semantic type detection
 
 **Hulsebos, M. et al. (2019) 'Sherlock: A Deep Learning Approach to Semantic Data Type
-Detection', *KDD*.**
+Detection', *KDD*. Available at: https://arxiv.org/abs/1905.10688**
 
 The closest related work to the spreadsheet-interpretation component. Sherlock treats
-identifying the semantic type of a column as a learned classification problem.
+identifying the semantic type of a column as a learned classification problem, trained
+over a large corpus of real tables.
 
-[Your annotation: this shaped the Random Forest column-detection work. Why did the
-final artefact use vocabulary matching and the Hungarian algorithm instead of a learned
-classifier? The reasoning recorded in the process documentation is that variation
-between real restaurants proved narrow enough to cover by hand, and that a learned
-approach would have needed training data that did not exist.]
+This framing shaped the early Random Forest column-detection work in this project — 15
+engineered features across 7 column-role classes. The approach was ultimately replaced
+by vocabulary matching combined with the Hungarian algorithm, for a reason specific to
+the domain rather than a fault in Sherlock's method. Sherlock's premise is a large
+corpus of labelled tables to learn from; no such corpus of restaurant cost workbooks
+exists, and building one was out of scope. Restaurants also proved to vary less than
+expected in how they name things, reaching for the same handful of words for the same
+concepts, so hand-written vocabulary covered most of the variation that a learned
+classifier would have had to discover.
+
+What the learned approach did contribute was the framing of column identification as an
+*assignment* problem rather than a series of independent guesses — which is what the
+Hungarian algorithm in `resolve_columns()` solves, and why two similarly-named columns
+no longer compete for the same role.
 
 ---
 
@@ -160,38 +193,49 @@ problem, though not the method.
 **Hilary, G. and McLean, D. (2023) *Handbook of Financial Decision Making*. Edward
 Elgar Publishing.**
 
-[Your annotation: what does this contribute to justifying why cost visibility matters
-to a small business?]
+The relevant argument here is that decision quality depends on the quality and currency
+of the information behind it, and that the information has to be thorough, detailed and
+specific to be actionable.
 
-**Bayly-Castaneda, K. and Ramirez-Montoya, M.-S. (2025) 'Empowering Financial
-Decision-Making With AI Agents: A Case Study on Critical Thinking Development', *IEEE
-Revista Iberoamericana de Tecnologias del Aprendizaje*, 20, pp. 220–226.
-doi:10.1109/RITA.2025.3600114.**
-
-[Your annotation.]
+This validated the premise of the artefact. A restaurant's cost workbook is usually
+accurate on the day it is written and progressively less so afterwards, and nobody
+notices because nothing signals the drift. A tool that lowers the cost of keeping that
+information current is addressing a decision-quality problem, not just an
+administrative one.
 
 **Silber, D., Hoffmann, A. and Belli, A. (2025) 'Embracing AI advisors for making
 (complex) financial decisions: an experimental investigation of the role of a maximizing
 decision-making style', *International Journal of Bank Marketing*.
 doi:10.1108/ijbm-10-2024-0647.**
 
-[Your annotation: relevant to the trust question — this artefact proposes price changes
-and asks the user to confirm rather than writing silently. That design choice has a
-literature behind it.]
-
-**Deloitte (2024) *Leveraging AI for Financial Planning*. Available at:
-https://www.deloitte.com/ch/en/services/consulting/perspectives/leveraging-ai-for-financial-planning.html**
-
-[Your annotation, if retained.]
+Relevant to the trust question, and it shaped a concrete design decision. This artefact
+proposes price changes and asks the user to confirm them rather than writing silently:
+`/scan-receipt` returns proposals with confidence scores, and only an explicit
+confirmation commits them. Combined with the precision-first matching rule — refuse an
+ambiguous match rather than guess — the system is designed to be trusted because it
+declines to act when uncertain, not because it claims to be always right.
 
 ---
 
 ## What the reading changed
 
-[Your section. Some threads worth drawing together:]
+The most consequential change came from SROIE, and it was a change of measurement
+rather than method. Reading that its evaluation protocol scores extractions at the field
+level rather than per token confirmed a distinction this project had already stumbled
+into: 99% token-level accuracy coexisting with 45% of receipts yielding nothing usable.
+Having the field's own benchmark draw the same line turned an uncomfortable anomaly into
+a known property of the task. Reading it earlier would have saved the detour, and that is
+worth recording as a lesson about sequencing — the benchmark literature for a task is
+worth reading before building the evaluation, not after being confused by it.
 
-- [The evaluation insight — did SROIE confirm something you had already found, or would
-  reading it earlier have saved you the detour?]
-- [The hybrid architecture — did the SROIE results change your confidence in the
-  vocabulary approach, or just justify it after the fact?]
-- [What you would read first if starting again.]
+The second change was architectural confidence. The SROIE results showed that the
+strongest receipt-extraction systems of their generation all combined learned components
+with hand-built lexicons and constraint rules. That did not change the design, which was
+already hybrid, but it changed how defensible the design felt — from a compromise made
+under data constraints to a pattern the field arrived at independently.
+
+If starting again, the reading order would be reversed: benchmark and evaluation
+literature first, model architecture second. The choice of LayoutLMv3 was
+straightforward and could have been made from its abstract. The choice of what to
+measure was the decision that actually determined what this project learned, and it was
+made last.

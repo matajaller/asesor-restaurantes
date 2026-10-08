@@ -11,6 +11,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "..", "restaurant"))
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "receipts_ml"))
 
 import restaurant_core as rc      # matching engine, loader and margins from the notebook
+import margins_sql                # margin query against the SQLite database
 
 app = FastAPI(title="Asesor de Restaurante API")
 
@@ -195,6 +196,24 @@ def save_baseline(username: str):
         json.dump(snap, f, ensure_ascii=False, indent=2)
     return {"ok": True, "dishes": len(snap)}
 
+# ---- margins from the SQL database ----
+@app.get("/margins-sql")
+def get_margins_sql():
+    # same figures as /margins, computed by the SQL query instead of pandas
+    try:
+        margins = []
+        for row in margins_sql.get_margins():
+            margins.append({
+                "dish": row["dish"],
+                "sell_price": row["sale_price"],
+                "cost": row["cost"],
+                "margin": row["profit"],
+                "margin_pct": row["margin_pct"],
+                "alert_low": row["margin_pct"] < 30,
+            })
+        return {"ok": True, "margins": margins}
+    except Exception as e:
+        raise HTTPException(500, f"Error al consultar la base de datos: {e}")
 
 # ---- receipt scan endpoint ----
 @app.post("/scan-receipt")
