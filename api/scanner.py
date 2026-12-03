@@ -88,19 +88,32 @@ def warmup():
 
 
 # ---- inference ----
-def _predict_labels(mdl, prc, words, boxes):
+def _predict_labels(mdl, prc, words, boxes, ruta_img=None):
+    """
+    Token labels for one page.
+
+    LayoutLMv3 trained on real receipt images, so it gets the real page when
+    one is available — feeding it a blank sheet is a train/inference mismatch.
+    LiLT has no vision stream at all, so its image tensor is dropped.
+    """
     from PIL import Image
     import torch
 
     device = next(mdl.parameters()).device
     boxes = [[max(0, min(1000, c)) for c in b] for b in boxes]
-    blank = Image.new("RGB", (224, 224), "white")
 
-    enc = prc(blank, words, boxes=boxes, truncation=True,
+    if ruta_img and os.path.exists(ruta_img):
+        img = Image.open(ruta_img).convert("RGB")
+    else:
+        img = Image.new("RGB", (224, 224), "white")
+
+    enc = prc(img, words, boxes=boxes, truncation=True,
               padding="max_length", max_length=512, return_tensors="pt")
     wids = enc.word_ids(0)
-        # LiLT is text + layout only, drop the image tensor the processor adds
-    enc = {k: v.to(device) for k, v in enc.items() if k != "pixel_values"}
+
+    es_lilt = getattr(mdl.config, "model_type", "") == "lilt"
+    enc = {k: v.to(device) for k, v in enc.items()
+           if not (es_lilt and k == "pixel_values")}
 
     with torch.no_grad():
         logits = mdl(**enc).logits[0]
@@ -139,7 +152,7 @@ def _group_line_items(words, boxes, labels, row_tol=None):
         var = sum((x - mx) ** 2 for x in xs)
         if var > 0:
             inclinacion = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var
-            inclinacion = max(-0.5, min(0.5, inclinacion))   # ignore implausible fits
+            inclinacion = 0.0   # TEMP: deskew off, probando si causó la regresión
             
     rows = {}
     for w, b, l in zip(words, boxes, labels):
@@ -213,20 +226,22 @@ def scan_receipt(image_path, lang="spa"):
                   int((r.left + r.width) * 1000 / W),
                   int((r.top + r.height) * 1000 / H)]
                  for _, r in d.iterrows()]
+
+        if not words:
+            return []
+
+        mdl, prc = _load_scanner()
+        if mdl is None:
+            raise RuntimeError(f"El modelo no se pudo cargar desde {MODEL_REPO or MODEL_DIR}")
+
+        # `ruta` is the rendered page for PDFs, so the model sees an image it can
+        # actually open — image_path would still be the PDF
+        labels = _predict_labels(mdl, prc, words, boxes, ruta_img=ruta)
+        return _group_line_items(words, boxes, labels)
     finally:
-        # the rendered page is only needed for the OCR pass
+        # the render is needed through both the OCR and the model pass
         if temporal and os.path.exists(temporal):
             os.remove(temporal)
-
-    if not words:
-        return []
-
-    mdl, prc = _load_scanner()
-    if mdl is None:
-        raise RuntimeError(f"El modelo no se pudo cargar desde {MODEL_REPO or MODEL_DIR}")
-
-    labels = _predict_labels(mdl, prc, words, boxes)
-    return _group_line_items(words, boxes, labels)
 
 
 # ---- price matching ----
